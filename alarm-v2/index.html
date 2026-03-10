@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"/>
+  <meta name="theme-color" content="#070714"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="apple-mobile-web-app-title" content="ZenWake"/>
+  <title>ZenWake — Smart Alarm</title>
+  <link rel="manifest" href="manifest.json"/>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Syne:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet"/>
+  <link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+
+<!-- ====================================================
+     RINGING OVERLAY — FULL SCREEN TAKEOVER
+     ==================================================== -->
+<div id="ringing-overlay" class="ringing-overlay hidden">
+  <div class="ring-bg-aura"></div>
+  <canvas id="ring-particles" class="ring-particles"></canvas>
+
+  <div class="ring-content">
+    <!-- Top: Time + Label -->
+    <div class="ring-header">
+      <div class="ring-time-wrap">
+        <div class="ring-time" id="ring-time">07:00</div>
+        <div class="ring-ampm" id="ring-ampm">AM</div>
+      </div>
+      <div class="ring-label" id="ring-label">Alarm</div>
+      <div class="ring-date" id="ring-date">Monday, 21 Feb</div>
+    </div>
+
+    <!-- Volume bar -->
+    <div class="ring-vol-bar-wrap">
+      <span class="ring-vol-icon">🔈</span>
+      <div class="ring-vol-bar"><div class="ring-vol-fill" id="ring-vol-fill"></div></div>
+      <span class="ring-vol-icon">🔊</span>
+    </div>
+
+    <!-- Shake hint -->
+    <div class="shake-hint" id="shake-hint">📳 Shake phone = Snooze</div>
+
+    <!-- CHALLENGE AREA (shown when challenge mode on) -->
+    <div class="challenge-box" id="challenge-box">
+      <div class="challenge-title" id="challenge-title">🧮 Solve to Dismiss</div>
+      <div class="challenge-eq" id="challenge-eq">12 × 7 = ?</div>
+      <div class="challenge-inputs" id="challenge-inputs"></div>
+      <div class="challenge-hint" id="challenge-hint">Galat jawab → alarm aur tej hoga! 😈</div>
+    </div>
+
+    <!-- Actions -->
+    <div class="ring-actions" id="ring-actions">
+      <button class="btn-snooze-ring" onclick="AlarmEngine.snooze(5)">
+        <div class="snooze-num">5</div><div class="snooze-label">min</div>
+      </button>
+      <button class="btn-dismiss-ring" id="btn-dismiss" onclick="AlarmEngine.tryDismiss()">
+        <div class="dismiss-icon">✕</div>
+        <div class="dismiss-text">DISMISS</div>
+      </button>
+      <button class="btn-snooze-ring" onclick="AlarmEngine.snooze(10)">
+        <div class="snooze-num">10</div><div class="snooze-label">min</div>
+      </button>
+    </div>
+
+    <!-- Stats during ring -->
+    <div class="ring-stats-row">
+      <div class="ring-stat"><span id="ring-snooze-count">0</span><span>snoozes</span></div>
+      <div class="ring-stat"><span id="ring-streak">0</span><span>day streak 🔥</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ====================================================
+     MAIN APP
+     ==================================================== -->
+<div id="app">
+
+  <!-- ── HEADER ── -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="app-logo">ZenWake</div>
+      <div class="app-tagline" id="app-tagline">Good morning ☀️</div>
+    </div>
+    <div class="header-right">
+      <button class="icon-btn" id="btn-notif" onclick="NotifMgr.request()" title="Notifications">🔔</button>
+      <button class="icon-btn" id="btn-ambience-toggle" onclick="Ambience.toggle()" title="Sleep Sounds">🌧️</button>
+      <button class="icon-btn hidden" id="btn-install">📲</button>
+    </div>
+  </header>
+
+  <!-- ── LIVE CLOCK ── -->
+  <section class="clock-hero">
+    <!-- Analog -->
+    <div class="analog-wrap">
+      <svg class="analog-svg" viewBox="0 0 240 240">
+        <defs>
+          <radialGradient id="faceGrad" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#12122a"/>
+            <stop offset="100%" stop-color="#07070f"/>
+          </radialGradient>
+          <filter id="glow">
+            <feGaussianBlur stdDeviation="3" result="blur"/>
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+        </defs>
+        <circle cx="120" cy="120" r="118" fill="none" stroke="rgba(139,92,246,0.15)" stroke-width="2"/>
+        <circle cx="120" cy="120" r="110" fill="url(#faceGrad)" stroke="rgba(139,92,246,0.25)" stroke-width="1.5"/>
+        <g id="clock-ticks"></g>
+        <g id="clock-nums"></g>
+        <!-- Alarm markers -->
+        <g id="alarm-markers"></g>
+        <!-- Hands -->
+        <line id="h-hour"   x1="120" y1="120" x2="120" y2="68" class="hand h-hour"/>
+        <line id="h-minute" x1="120" y1="120" x2="120" y2="48" class="hand h-minute"/>
+        <line id="h-second" x1="120" y1="130" x2="120" y2="40" class="hand h-second"/>
+        <circle cx="120" cy="120" r="5" class="hand-center"/>
+        <circle cx="120" cy="120" r="2.5" fill="#070714"/>
+      </svg>
+    </div>
+
+    <!-- Digital + Info -->
+    <div class="digi-wrap">
+      <div class="digi-time">
+        <span id="d-h">07</span><span class="digi-sep" id="digi-sep">:</span><span id="d-m">00</span>
+        <div class="digi-right">
+          <span class="digi-ampm" id="d-ampm">AM</span>
+          <span class="digi-sec" id="d-s">00</span>
+        </div>
+      </div>
+      <div class="digi-meta">
+        <span class="digi-day" id="d-day">Monday</span>
+        <span class="digi-date-str" id="d-date">21 Feb 2026</span>
+      </div>
+
+      <!-- Next alarm pill -->
+      <div class="next-alarm-pill hidden" id="next-pill">
+        <span class="pill-icon">⏰</span>
+        <span id="next-pill-text">Next: 7h 30m</span>
+      </div>
+
+      <!-- Bedtime suggestion -->
+      <div class="bedtime-pill hidden" id="bedtime-pill">
+        <span class="pill-icon">🌙</span>
+        <span id="bedtime-text">So ja 11:00 PM tak</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── SLEEP SCORE BANNER ── -->
+  <div class="sleep-banner" id="sleep-banner">
+    <div class="sleep-banner-left">
+      <div class="sleep-score-ring">
+        <svg viewBox="0 0 60 60">
+          <circle cx="30" cy="30" r="24" fill="none" stroke="rgba(139,92,246,0.15)" stroke-width="4"/>
+          <circle cx="30" cy="30" r="24" fill="none" stroke="#8b5cf6" stroke-width="4"
+            stroke-dasharray="150.8" id="sleep-score-arc" stroke-dashoffset="75.4"
+            stroke-linecap="round" transform="rotate(-90 30 30)"/>
+        </svg>
+        <span class="sleep-score-num" id="sleep-score-num">--</span>
+      </div>
+      <div class="sleep-banner-text">
+        <div class="sleep-banner-title">Sleep Score</div>
+        <div class="sleep-banner-sub" id="sleep-banner-sub">Set alarm to track</div>
+      </div>
+    </div>
+    <div class="sleep-streak">
+      <div class="streak-num" id="streak-num">0</div>
+      <div class="streak-label">day streak 🔥</div>
+    </div>
+  </div>
+
+  <!-- ── AMBIENCE PLAYER (hidden by default) ── -->
+  <div class="ambience-panel hidden" id="ambience-panel">
+    <div class="ambience-title">🌙 Sleep Sounds</div>
+    <div class="ambience-grid">
+      <button class="amb-btn" data-sound="rain" onclick="Ambience.play('rain', this)">🌧️<span>Rain</span></button>
+      <button class="amb-btn" data-sound="ocean" onclick="Ambience.play('ocean', this)">🌊<span>Ocean</span></button>
+      <button class="amb-btn" data-sound="fire" onclick="Ambience.play('fire', this)">🔥<span>Campfire</span></button>
+      <button class="amb-btn" data-sound="white" onclick="Ambience.play('white', this)">〰️<span>White Noise</span></button>
+      <button class="amb-btn" data-sound="forest" onclick="Ambience.play('forest', this)">🌿<span>Forest</span></button>
+      <button class="amb-btn stop-btn" onclick="Ambience.stop()">⏹️<span>Stop</span></button>
+    </div>
+    <div class="amb-timer-row">
+      <span class="amb-timer-label">Auto stop after:</span>
+      <select class="amb-select" id="amb-timer">
+        <option value="0">Never</option>
+        <option value="15" selected>15 min</option>
+        <option value="30">30 min</option>
+        <option value="60">1 hour</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- ── NAV TABS ── -->
+  <nav class="tab-nav">
+    <button class="tnav active" data-tab="alarms" onclick="UI.switchTab('alarms',this)">
+      <span>⏰</span>Alarms
+    </button>
+    <button class="tnav" data-tab="add" onclick="UI.switchTab('add',this)">
+      <span>➕</span>Add
+    </button>
+    <button class="tnav" data-tab="stats" onclick="UI.switchTab('stats',this)">
+      <span>📊</span>Stats
+    </button>
+    <button class="tnav" data-tab="sleep" onclick="UI.switchTab('sleep',this)">
+      <span>🌙</span>Sleep
+    </button>
+  </nav>
+
+  <!-- ══════════════════════════════════════════
+       TAB: ALARMS
+  ══════════════════════════════════════════ -->
+  <section class="tab-panel active" id="tab-alarms">
+    <div id="alarms-list"></div>
+    <div class="empty-state hidden" id="empty-state">
+      <div class="empty-emoji">😴</div>
+      <div class="empty-h">Koi alarm nahi</div>
+      <div class="empty-s">Add tab se pehla alarm lagao</div>
+      <button class="btn-cta" onclick="UI.switchTab('add', document.querySelector('[data-tab=add]'))">+ Add Alarm</button>
+    </div>
+  </section>
+
+  <!-- ══════════════════════════════════════════
+       TAB: ADD / EDIT ALARM
+  ══════════════════════════════════════════ -->
+  <section class="tab-panel" id="tab-add">
+    <div class="form-wrap">
+      <div class="form-section-title" id="form-htitle">🆕 Naya Alarm</div>
+
+      <!-- Time -->
+      <div class="fgroup">
+        <label class="flabel">⏰ Alarm Time</label>
+        <input type="time" id="f-time" class="finput-time" value="07:00"/>
+      </div>
+
+      <!-- Label -->
+      <div class="fgroup">
+        <label class="flabel">🏷️ Label</label>
+        <input type="text" id="f-label" class="finput" placeholder="Subah Uthna, Medicine, Gym..."/>
+      </div>
+
+      <!-- Days -->
+      <div class="fgroup">
+        <label class="flabel">📅 Days</label>
+        <div class="days-row">
+          <button class="dday" data-d="0">Su</button>
+          <button class="dday on" data-d="1">Mo</button>
+          <button class="dday on" data-d="2">Tu</button>
+          <button class="dday on" data-d="3">We</button>
+          <button class="dday on" data-d="4">Th</button>
+          <button class="dday on" data-d="5">Fr</button>
+          <button class="dday" data-d="6">Sa</button>
+        </div>
+        <div class="presets-row">
+          <button class="preset" onclick="UI.setDayPreset('weekdays')">Weekdays</button>
+          <button class="preset" onclick="UI.setDayPreset('weekend')">Weekend</button>
+          <button class="preset" onclick="UI.setDayPreset('all')">Every Day</button>
+          <button class="preset" onclick="UI.setDayPreset('once')">Once</button>
+        </div>
+      </div>
+
+      <!-- Sound -->
+      <div class="fgroup">
+        <label class="flabel">🔊 Sound</label>
+        <div class="sound-row">
+          <button class="sbtn on" data-s="0" onclick="UI.pickSound(0,this)">🔔<br><small>Classic</small></button>
+          <button class="sbtn"    data-s="1" onclick="UI.pickSound(1,this)">🎵<br><small>Melody</small></button>
+          <button class="sbtn"    data-s="2" onclick="UI.pickSound(2,this)">⚡<br><small>Urgent</small></button>
+          <button class="sbtn"    data-s="3" onclick="UI.pickSound(3,this)">🌊<br><small>Gentle</small></button>
+        </div>
+        <button class="btn-preview-sound" onclick="AudioEng.preview(UI.getSound())">▶ Preview</button>
+      </div>
+
+      <!-- Volume -->
+      <div class="fgroup">
+        <label class="flabel">🔉 Volume — <span id="fvol-label">80%</span>
+          <span class="badge-new">Gradual Rise</span>
+        </label>
+        <input type="range" id="f-vol" min="10" max="100" value="80" class="frange"
+          oninput="document.getElementById('fvol-label').textContent=this.value+'%'"/>
+        <div class="toggle-row mt-8">
+          <span class="toggle-lbl">📈 Dheere dheere tej ho (Gradual Volume)</span>
+          <label class="sw"><input type="checkbox" id="f-gradual" checked/><span class="sw-track"></span></label>
+        </div>
+      </div>
+
+      <!-- Challenge Mode -->
+      <div class="fgroup challenge-fgroup">
+        <label class="flabel">🧮 Dismiss Challenge <span class="badge-hot">ANTI-SNOOZE</span></label>
+        <div class="toggle-row">
+          <span class="toggle-lbl">Alarm band karne ke liye puzzle solve karo</span>
+          <label class="sw"><input type="checkbox" id="f-challenge" checked/><span class="sw-track"></span></label>
+        </div>
+        <div class="challenge-diff-row" id="challenge-diff-row">
+          <span class="toggle-lbl">Difficulty:</span>
+          <div class="diff-btns">
+            <button class="diff-btn" data-diff="easy" onclick="UI.pickDiff('easy',this)">Easy</button>
+            <button class="diff-btn on" data-diff="medium" onclick="UI.pickDiff('medium',this)">Medium</button>
+            <button class="diff-btn" data-diff="hard" onclick="UI.pickDiff('hard',this)">Hard 😈</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Smart Window -->
+      <div class="fgroup">
+        <label class="flabel">🎯 Smart Wake Window <span class="badge-new">NEW</span></label>
+        <div class="toggle-row">
+          <span class="toggle-lbl">30 min pehle soft pre-alarm bajega</span>
+          <label class="sw"><input type="checkbox" id="f-smart"/><span class="sw-track"></span></label>
+        </div>
+      </div>
+
+      <!-- Mission Mode -->
+      <div class="fgroup">
+        <label class="flabel">🎯 Mission Mode <span class="badge-hot">WAKE UP FORCE</span></label>
+        <div class="toggle-row">
+          <span class="toggle-lbl">QR code scan karo dismiss ke liye</span>
+          <label class="sw"><input type="checkbox" id="f-mission"/><span class="sw-track"></span></label>
+        </div>
+      </div>
+
+      <!-- Shake Snooze -->
+      <div class="fgroup">
+        <label class="flabel">📳 Shake to Snooze</label>
+        <div class="toggle-row">
+          <span class="toggle-lbl">Phone hilao = 5 min snooze</span>
+          <label class="sw"><input type="checkbox" id="f-shake" checked/><span class="sw-track"></span></label>
+        </div>
+      </div>
+
+      <!-- Color -->
+      <div class="fgroup">
+        <label class="flabel">🎨 Color</label>
+        <div class="color-row" id="color-row">
+          <div class="cdot on" data-c="#8b5cf6" style="background:#8b5cf6" onclick="UI.pickColor('#8b5cf6',this)"></div>
+          <div class="cdot" data-c="#f97316" style="background:#f97316" onclick="UI.pickColor('#f97316',this)"></div>
+          <div class="cdot" data-c="#ef4444" style="background:#ef4444" onclick="UI.pickColor('#ef4444',this)"></div>
+          <div class="cdot" data-c="#22c55e" style="background:#22c55e" onclick="UI.pickColor('#22c55e',this)"></div>
+          <div class="cdot" data-c="#3b82f6" style="background:#3b82f6" onclick="UI.pickColor('#3b82f6',this)"></div>
+          <div class="cdot" data-c="#eab308" style="background:#eab308" onclick="UI.pickColor('#eab308',this)"></div>
+          <div class="cdot" data-c="#ec4899" style="background:#ec4899" onclick="UI.pickColor('#ec4899',this)"></div>
+          <div class="cdot" data-c="#06b6d4" style="background:#06b6d4" onclick="UI.pickColor('#06b6d4',this)"></div>
+        </div>
+      </div>
+
+      <input type="hidden" id="f-eid"/>
+      <button class="btn-save-alarm" id="btn-save" onclick="AlarmMgr.saveFromForm()">
+        ＋ ALARM SAVE KARO
+      </button>
+      <button class="btn-cancel hidden" id="btn-cancel" onclick="UI.cancelEdit()">Cancel</button>
+    </div>
+  </section>
+
+  <!-- ══════════════════════════════════════════
+       TAB: STATS
+  ══════════════════════════════════════════ -->
+  <section class="tab-panel" id="tab-stats">
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-icon">🔥</div>
+        <div class="stat-val" id="stat-streak">0</div>
+        <div class="stat-lbl">Day Streak</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">😴</div>
+        <div class="stat-val" id="stat-snooze">0</div>
+        <div class="stat-lbl">Total Snoozes</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">✅</div>
+        <div class="stat-val" id="stat-dismissed">0</div>
+        <div class="stat-lbl">On-Time Wakes</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">⏱️</div>
+        <div class="stat-val" id="stat-avg">—</div>
+        <div class="stat-lbl">Avg Wake Time</div>
+      </div>
+    </div>
+
+    <!-- Weekly chart -->
+    <div class="week-chart-wrap">
+      <div class="wc-title">📅 This Week — Sleep Score</div>
+      <div class="week-bars" id="week-bars"></div>
+      <div class="week-labels" id="week-labels"></div>
+    </div>
+
+    <!-- Consistency meter -->
+    <div class="consistency-wrap">
+      <div class="cons-title">⚡ Consistency Score</div>
+      <div class="cons-bar-wrap">
+        <div class="cons-bar">
+          <div class="cons-fill" id="cons-fill" style="width:0%"></div>
+        </div>
+        <span class="cons-pct" id="cons-pct">0%</span>
+      </div>
+      <div class="cons-sub" id="cons-sub">Start using alarms to build your score</div>
+    </div>
+
+    <!-- Recent wake log -->
+    <div class="wake-log">
+      <div class="wl-title">📋 Recent Wake Log</div>
+      <div id="wake-log-list"></div>
+    </div>
+  </section>
+
+  <!-- ══════════════════════════════════════════
+       TAB: SLEEP PLANNER
+  ══════════════════════════════════════════ -->
+  <section class="tab-panel" id="tab-sleep">
+    <div class="sleep-planner">
+      <div class="sp-title">🌙 Sleep Planner</div>
+      <div class="sp-sub">Kitne ghante sona chahte ho?</div>
+
+      <div class="sleep-hours-row">
+        <button class="sh-btn" onclick="SleepPlanner.setHours(6)">6h</button>
+        <button class="sh-btn on" onclick="SleepPlanner.setHours(7.5)">7.5h</button>
+        <button class="sh-btn" onclick="SleepPlanner.setHours(8)">8h</button>
+        <button class="sh-btn" onclick="SleepPlanner.setHours(9)">9h</button>
+      </div>
+
+      <div class="sp-alarm-row">
+        <span class="sp-alarm-lbl">Wake up time:</span>
+        <input type="time" id="sp-wake-time" class="finput-time sp-time" value="07:00" oninput="SleepPlanner.recalc()"/>
+      </div>
+
+      <div class="bedtime-result" id="bedtime-result">
+        <div class="br-icon">🛏️</div>
+        <div class="br-text">So jao:</div>
+        <div class="br-time" id="br-time">11:00 PM</div>
+        <div class="br-sub" id="br-sub">7.5 ghante neend milegi</div>
+      </div>
+
+      <!-- Sleep cycles -->
+      <div class="cycles-wrap">
+        <div class="cycles-title">⚡ Sleep Cycles (90 min each)</div>
+        <div class="cycles-grid" id="cycles-grid"></div>
+        <div class="cycles-tip">Kisi cycle ke end pe uthna best hota hai</div>
+      </div>
+
+      <!-- Bedtime alarm -->
+      <button class="btn-set-bedtime" onclick="SleepPlanner.setBedtimeAlarm()">
+        🔔 Bedtime Reminder Set Karo
+      </button>
+    </div>
+  </section>
+
+</div><!-- /app -->
+
+<!-- Scripts — order matters -->
+<script src="js/storage.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/ambience.js"></script>
+<script src="js/challenge.js"></script>
+<script src="js/shake.js"></script>
+<script src="js/stats.js"></script>
+<script src="js/clock.js"></script>
+<script src="js/alarm.js"></script>
+<script src="js/sleepplanner.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
